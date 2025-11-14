@@ -1,6 +1,7 @@
 ## MagisV2 API
 
-**[Home](Home)**
+**[Home](Home)**  
+**[Introduction](Introduction)**
 
 ### Core System
 * [PlutoPilot.h](PlutoPilot)
