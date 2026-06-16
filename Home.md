@@ -35,6 +35,7 @@ MagisV2 is a comprehensive flight controller API designed for drone and UAV appl
 
 ### 🛠️ Utilities
 - **[Debugging.h](Debugging)** - Debug output and OLED display
+- **[Oled.h](Oled)** - OLED display control and rendering
 - **[Scheduler-Timer.h](Scheduler-Timer)** - Timing and task scheduling
 
 ---
