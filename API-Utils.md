@@ -44,6 +44,12 @@ Resets all user-defined variables and flags to default values.
 - `GPIO_Pin getGPIOpin(unibus_e pin)` - Gets GPIO pin structure
 - `uint32_t getGPIOclock(unibus_e pin)` - Gets clock configuration
 
+### `void xRangingInit(void)`
+Wrapper to initialize the ranging sensors.
+
+### `void applyObjectAvoidance(void)`
+Wrapper to apply object avoidance calculations in the main loop.
+
 ## Usage Example
 
 ```cpp

@@ -65,6 +65,12 @@ typedef enum peripheral_pwm {
 - `void Peripheral_Init(peripheral_pwm_pin_e _pin, uint16_t pwmRate = 50)` - Initialize PWM with frequency
 - `void Peripheral_Write(peripheral_pwm_pin_e _pwm_pin, uint16_t _pwm_value)` - Set PWM duty cycle
 
+### `void Servo_Write(peripheral_pwm_pin_e _pwm_pin, uint16_t _pwm_value)`
+Adjusts and writes a PWM value to a specified peripheral pin mapped for servo control (1000 to 2000 range).
+
+### `void APIAdcInit(void)`
+Initializes the ADC subsystem for analog peripheral reads.
+
 ## Usage Example
 
 ```cpp

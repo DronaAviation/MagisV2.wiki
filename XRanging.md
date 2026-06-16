@@ -36,6 +36,27 @@ Gets distance measurement from specified laser sensor.
 
 **Returns:** Range measurement in millimeters
 
+### `bool XRanging.isTriggered(laser_e laser)`
+Determines if the specified laser module is triggered based on its range and threshold.
+
+**Parameters:**
+- `laser` - Specific laser sensor to check
+
+**Returns:** `true` if triggered, `false` otherwise
+
+### `void XRanging.initObjectAvoidance(uint16_t _avoidDist, laser_e _laser1, laser_e _laser2, laser_e _laser3, laser_e _laser4)`
+Initializes the object avoidance system with specified parameters.
+
+**Parameters:**
+- `_avoidDist` - The distance (in cm) parameter for triggering object avoidance.
+- `_laser1` to `_laser4` - Lasers to be initialized for object avoidance.
+
+### `void XRanging.enableOA(void)`
+Enables the obstacle avoidance feature.
+
+### `void XRanging.disableOA(void)`
+Disables the obstacle avoidance feature and turns off laser LEDs.
+
 ## Usage Example
 
 ```cpp
