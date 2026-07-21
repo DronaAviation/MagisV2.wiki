@@ -1,10 +1,13 @@
 # RC-Interface.h
 
-Remote control interface for processing RC commands and application data.
+Remote control interface: read the pilot's stick/aux inputs, and inject your own
+RC commands for autonomous control.
 
 ## Enumerations
 
 ### `rc_channel_e`
+Channel index used by the read/write functions.
+
 ```cpp
 typedef enum {
     RC_ROLL,        // Roll channel
@@ -21,45 +24,107 @@ typedef enum {
 } rc_channel_e;
 ```
 
-## Functions
+## RC Data (read)
 
-### RC Data Functions
-- `int16_t *RcData_Get(void)` - Get pointer to RC data array
-- `int16_t RcData_Get(rc_channel_e CHANNEL)` - Get raw RC value (1000-2000)
+### `int16_t RcData_Get(rc_channel_e CHANNEL)`
+Returns the raw stick value for a channel (1000 - 2000). Poll it in the loop.
 
-### RC Command Functions
-- `int16_t *RcCommand_Get(void)` - Get pointer to RC command array
-- `int16_t RcCommand_Get(rc_channel_e CHANNEL)` - Get processed command (offset from 1500)
-- `void RcCommand_Set(int16_t *rcValueArray)` - Set commands from array
-- `void RcCommand_Set(rc_channel_e CHANNEL, int16_t rcValue)` - Set specific channel
+```cpp
+void plutoLoop ( void ) {
+    int16_t throttle = RcData_Get ( RC_THROTTLE );   // 1000 - 2000
+    Monitor_Print ( "Throttle: ", throttle );
+}
+```
 
-### Application Functions
-- `int16_t App_getAppHeading(void)` - Get current heading in degrees
-- `bool App_isArmSwitchOn(void)` - Check if arm switch is active
+### `int16_t *RcData_Get(void)`
+Returns a pointer to a copy of the RC data array.
+
+> **Caveat:** per the header this pointer is to a local array (undefined
+> behavior). Prefer the channel-indexed `RcData_Get(CHANNEL)` above.
+
+## RC Command (read and write)
+
+### `int16_t RcCommand_Get(rc_channel_e CHANNEL)`
+Returns the processed command, offset by 1500 (roll/pitch/yaw are approximately
+-500 to +500). Poll it in the loop.
+
+```cpp
+void plutoLoop ( void ) {
+    int16_t rollCmd = RcCommand_Get ( RC_ROLL );   // approx -500 to +500
+    Monitor_Print ( "Roll cmd: ", rollCmd );
+}
+```
+
+### `int16_t *RcCommand_Get(void)`
+Returns a pointer to a copy of the RC command array.
+
+> **Caveat:** per the header this pointer is to a local array (undefined
+> behavior). Prefer the channel-indexed `RcCommand_Get(CHANNEL)` above.
+
+### `void RcCommand_Set(rc_channel_e CHANNEL, int16_t rcValue)`
+Injects a command on one channel. Pass a raw value (1000 - 2000); the firmware
+constrains it and, for roll/pitch/yaw, offsets it by 1500 internally (throttle is
+applied directly). Drive it from the loop for autonomous control.
+
+```cpp
+void plutoLoop ( void ) {
+    RcCommand_Set ( RC_ROLL, 1600 );    // roll right
+    RcCommand_Set ( RC_PITCH, 1400 );   // pitch forward
+}
+```
+
+### `void RcCommand_Set(int16_t *rcValueArray)`
+Injects roll, pitch, yaw, and throttle at once from the first four raw values
+(1000 - 2000) of the array.
+
+```cpp
+void plutoLoop ( void ) {
+    int16_t rc[4] = { 1600, 1400, 1500, 1300 };   // roll, pitch, yaw, throttle
+    RcCommand_Set ( rc );
+}
+```
+
+## Application
+
+### `int16_t App_getAppHeading(void)`
+Returns the app's current heading in degrees.
+
+```cpp
+void plutoLoop ( void ) {
+    int16_t heading = App_getAppHeading();
+    Monitor_Print ( "Heading: ", heading );
+}
+```
+
+### `bool App_isArmSwitchOn(void)`
+Returns `true` if the arm switch is active.
+
+```cpp
+void plutoLoop ( void ) {
+    if ( App_isArmSwitchOn() ) {
+        Monitor_Println ( "Arm switch ON" );
+    }
+}
+```
 
 ## Usage Example
 
+Read the pilot's inputs, and inject a command when a condition is met.
+
 ```cpp
-// Read RC values
-int16_t rollValue = RcData_Get(RC_ROLL);
-int16_t pitchValue = RcData_Get(RC_PITCH);
-int16_t throttleValue = RcData_Get(RC_THROTTLE);
+#include "PlutoPilot.h"
 
-// Get processed commands (centered around 0)
-int16_t rollCmd = RcCommand_Get(RC_ROLL);     // -500 to +500
-int16_t pitchCmd = RcCommand_Get(RC_PITCH);   // -500 to +500
+void plutoLoop ( void ) {
+    // Read the pilot's sticks (raw 1000 - 2000).
+    int16_t throttle = RcData_Get ( RC_THROTTLE );
+    int16_t rollCmd  = RcCommand_Get ( RC_ROLL );   // approx -500 to +500
 
-// Set custom RC values
-int16_t customRC[4] = {1600, 1400, 1500, 1300};
-RcCommand_Set(customRC);
+    Monitor_Print ( "Throttle: ", throttle );
+    Monitor_Print ( "Roll cmd: ", rollCmd );
 
-// Individual channel control
-RcCommand_Set(RC_ROLL, 1600);      // Roll right
-RcCommand_Set(RC_PITCH, 1400);     // Pitch forward
-
-// Check arm switch and heading
-if (App_isArmSwitchOn()) {
-    int16_t heading = App_getAppHeading();
-    Monitor_Print("Armed, heading: ", heading);
+    // Autonomous nudge: hold a gentle right roll while armed.
+    if ( App_isArmSwitchOn() ) {
+        RcCommand_Set ( RC_ROLL, 1550 );
+    }
 }
 ```

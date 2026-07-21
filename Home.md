@@ -32,6 +32,7 @@ MagisV2 is a comprehensive flight controller API designed for drone and UAV appl
 - **[Motor.h](Motor)** - Motor control interface
 - **[Peripherals.h](Peripherals)** - GPIO, ADC, and PWM control
 - **[Status-LED.h](Status-LED)** - Status LED control
+- **[RGB-LED.h](RGB-LED)** - Addressable WS2812B RGB LED strip control
 
 ### 🛠️ Utilities
 - **[Debugging.h](Debugging)** - Debug output and OLED display

@@ -44,7 +44,7 @@ Manages user commands and high-level flight logic:
 - **Commands**: ARM/DISARM, Takeoff/Land/Flip operations
 - **Flight Status**: Current operational state (Landed, Flying, Armed)
 - **FC-Interface**: Processes user input (RC-Data/APP) into RC-Commands
-- **Rx-Config**: Communication receiver configuration (PPM/ESP, Channel Config)
+- **Rx-Config**: Communication receiver configuration (ESP, ELRS/CRSF, PPM, CAM, Channel Config)
 - **Flight Modes**: Angle Mode, Rate Mode, Altitude Hold, etc.
 - **HeadFree Mode**: Reference orientation storage
 
@@ -73,6 +73,7 @@ Low-level hardware interfaces:
 External features and expansion modules:
 
 - **OLED**: Display screen interface
+- **RGB LED**: Addressable WS2812B LED strip (status indicator and animations)
 - **X-Ranging**: Proximity/distance measurement sensors
 - **Localisation**: Position tracking systems (UWB, WHYCON, VICON)
 
@@ -96,17 +97,30 @@ Monitoring and logging utilities:
 
 ### Basic Usage Pattern
 
-```cpp
-#include "API/PlutoPilot.h"
+All user code lives in `PlutoPilot.cpp` and hooks into these lifecycle functions:
 
-void plutoInit() {
-    // Initialize your hardware and configurations
-    // Set up flight modes, PID parameters, etc.
+```cpp
+#include "PlutoPilot.h"
+
+// Select the receiver (runs at startup).
+void plutoRxConfig ( void ) {
+    Receiver_Mode ( Rx_ESP );
 }
 
-void plutoLoop() {
-    // Main control loop - runs at configured frequency
-    // Implement your flight logic here
+// Runs once at power-up: initialize hardware and configuration.
+void plutoInit ( void ) {
+}
+
+// Runs once when Developer Mode is activated (dev button pressed).
+void onLoopStart ( void ) {
+}
+
+// Runs repeatedly while Developer Mode is active.
+void plutoLoop ( void ) {
+}
+
+// Runs once when Developer Mode is deactivated.
+void onLoopFinish ( void ) {
 }
 ```
 
@@ -145,6 +159,7 @@ The MagisV2 API documentation is organized by header file:
 - **[Motor.h](Motor.md)**: Motor control interface
 - **[Peripherals.h](Peripherals.md)**: GPIO, ADC, and PWM control
 - **[Status-LED.h](Status-LED.md)**: Status LED control
+- **[RGB-LED.h](RGB-LED.md)**: Addressable WS2812B RGB LED strip control
 
 ### Utilities & Debugging
 - **[Debugging.h](Debugging.md)**: Debug output and OLED display

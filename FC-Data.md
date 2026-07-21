@@ -1,10 +1,13 @@
 # FC-Data.h
 
-Flight controller data access for sensors and state estimation.
+Flight controller data access: raw sensor readings and fused state estimates
+(attitude, rate, position, velocity).
 
 ## Enumerations
 
 ### `FC_Sensors_e`
+Selects the sensor for `Sensor_Get()`.
+
 ```cpp
 typedef enum {
     Accelerometer,    // Acceleration sensor
@@ -15,6 +18,8 @@ typedef enum {
 ```
 
 ### `BARO_Data_e`
+Selects which barometer reading `Sensor_Get()` returns.
+
 ```cpp
 typedef enum {
     Pressure,         // Barometric pressure
@@ -23,6 +28,8 @@ typedef enum {
 ```
 
 ### `FC_Estimate_e`
+Selects the estimate for `Estimate_Get()`.
+
 ```cpp
 typedef enum {
     Angle,           // Attitude angles
@@ -32,59 +39,92 @@ typedef enum {
 } FC_Estimate_e;
 ```
 
+### Parameter enums
+
+The functions below also take these enums (defined in `axis.h`):
+
+```cpp
+typedef enum { X = 0, Y, Z, Net_Acc } axis_e;          // Net_Acc = net acceleration magnitude
+typedef enum { AG_ROLL = 0, AG_PITCH, AG_YAW } angle_e;
+```
+
 ## Functions
 
-### `uint32_t Sensor_Get(FC_Sensors_e _sensor, axis_e _axis)`
-Retrieves sensor data for specified sensor and axis.
+### `int32_t Sensor_Get(FC_Sensors_e _sensor, axis_e _axis)`
+Returns a scaled reading from the Accelerometer, Gyroscope, or Magnetometer for
+the given axis (`Net_Acc` gives the accelerometer's net magnitude). Returns 0 for
+unsupported types. Sensor data is live, so read it in `plutoLoop()`.
 
-**Parameters:**
-- `_sensor` - Sensor type (Accelerometer, Gyroscope, Magnetometer)
-- `_axis` - Axis (X, Y, Z, Net_Acc for accelerometer)
+```cpp
+void plutoLoop ( void ) {
+    int32_t accelX = Sensor_Get ( Accelerometer, X );
+    int32_t gyroZ  = Sensor_Get ( Gyroscope, Z );
+    Monitor_Print ( "AccelX: ", accelX );
+}
+```
 
-**Returns:** Scaled sensor reading or 0 if unsupported
+### `int32_t Sensor_Get(FC_Sensors_e _sensor, BARO_Data_e _data)`
+Returns barometer data: pressure in units of 100*millibar, or temperature in
+units of 100*degreeCelsius. `_sensor` must be `Barometer`.
 
-### `uint32_t Sensor_Get(FC_Sensors_e _sensor, BARO_Data_e _data)`
-Retrieves barometer data.
-
-**Parameters:**
-- `_sensor` - Must be Barometer
-- `_data` - Pressure or Temperature
-
-**Returns:** Pressure in 100*millibar or temperature in 100*°C
+```cpp
+void plutoLoop ( void ) {
+    int32_t pressure = Sensor_Get ( Barometer, Pressure );      // 100 * mbar
+    int32_t temp     = Sensor_Get ( Barometer, Temperature );   // 100 * degC
+    Monitor_Print ( "Pressure: ", pressure );
+}
+```
 
 ### `int16_t Estimate_Get(FC_Estimate_e _estimateOf, axis_e _axis)`
-Gets estimated values for position, velocity, or rate.
+Returns a `Rate`, `Position`, or `Velocity` estimate for the X, Y, or Z axis
+(for `Position`, Z is altitude).
 
-**Parameters:**
-- `_estimateOf` - Type of estimate (Rate, Position, Velocity)
-- `_axis` - Axis (X, Y, Z)
+```cpp
+void plutoLoop ( void ) {
+    int16_t altitude = Estimate_Get ( Position, Z );   // altitude
+    int16_t yawRate  = Estimate_Get ( Rate, Z );       // yaw rate
+    Monitor_Print ( "Altitude: ", altitude );
+}
+```
+
+> **Warning:** `Velocity` estimates are only valid when localization sensors
+> (GPS, optical flow, UWB, etc.) are in use.
 
 ### `int16_t Estimate_Get(FC_Estimate_e _estimateOf, angle_e _angle)`
-Gets estimated angle measurements.
+Returns an attitude angle. `_estimateOf` must be `Angle`. Roll and pitch are in
+deciDegrees; yaw (heading) is in degrees.
 
-**Parameters:**
-- `_estimateOf` - Must be Angle
-- `_angle` - Angle type (AG_ROLL, AG_PITCH, AG_YAW)
-
-**Returns:** Angle in deciDegrees (roll/pitch) or degrees (yaw)
+```cpp
+void plutoLoop ( void ) {
+    int16_t roll    = Estimate_Get ( Angle, AG_ROLL );    // deciDegrees
+    int16_t pitch   = Estimate_Get ( Angle, AG_PITCH );   // deciDegrees
+    int16_t heading = Estimate_Get ( Angle, AG_YAW );     // degrees
+    Monitor_Print ( "Heading: ", heading );
+}
+```
 
 ## Usage Example
 
+Sensor and estimate values are live, so read them every loop in `plutoLoop()`.
+
 ```cpp
-// Read IMU sensors
-uint32_t accelX = Sensor_Get(Accelerometer, X);
-uint32_t gyroZ = Sensor_Get(Gyroscope, Z);
-uint32_t magY = Sensor_Get(Magnetometer, Y);
+#include "PlutoPilot.h"
 
-// Read barometer
-uint32_t pressure = Sensor_Get(Barometer, Pressure);
-uint32_t temp = Sensor_Get(Barometer, Temperature);
+void plutoLoop ( void ) {
+    // Raw IMU
+    int32_t accelX = Sensor_Get ( Accelerometer, X );
+    int32_t gyroZ  = Sensor_Get ( Gyroscope, Z );
 
-// Get attitude estimates
-int16_t roll = Estimate_Get(Angle, AG_ROLL);
-int16_t pitch = Estimate_Get(Angle, AG_PITCH);
-int16_t heading = Estimate_Get(Angle, AG_YAW);
+    // Barometer
+    int32_t pressure = Sensor_Get ( Barometer, Pressure );   // 100 * mbar
 
-// Get position (requires localization)
-int16_t altitude = Estimate_Get(Position, Z);
+    // Fused attitude estimates
+    int16_t roll     = Estimate_Get ( Angle, AG_ROLL );      // deciDegrees
+    int16_t heading  = Estimate_Get ( Angle, AG_YAW );       // degrees
+    int16_t altitude = Estimate_Get ( Position, Z );         // altitude
+
+    Monitor_Print ( "Roll: ",     roll );
+    Monitor_Print ( "Heading: ",  heading );
+    Monitor_Print ( "Altitude: ", altitude );
+}
 ```

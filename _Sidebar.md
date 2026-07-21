@@ -27,6 +27,7 @@
 * [Motor.h](Motor)
 * [Peripherals.h](Peripherals)
 * [Status-LED.h](Status-LED)
+* [RGB-LED.h](RGB-LED)
 
 ### Utilities
 * [Debugging.h](Debugging)
