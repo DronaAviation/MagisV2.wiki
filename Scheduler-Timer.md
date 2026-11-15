@@ -1,201 +1,223 @@
 # Scheduler-Timer.h
 
-Timing utilities and task scheduling: read the system clock, throttle work with
-the `Interval` helper, or run periodic callbacks with the scheduler.
+Read the clock, run code every so often with an `Interval`, or let the scheduler call your functions at a set rate.
 
-## Type Definitions
+Included by `PlutoPilot.h`.
 
-### `task_fn_t`
-Signature for a scheduled task (no arguments, returns void).
+## Clock
 
-```cpp
-typedef void (*task_fn_t)(void);
-```
+### `uint32_t micros ( void )`
 
-## Structures
+Time since power-up in microseconds. It wraps to 0 after about 71.6 minutes, so compare times by subtracting them
+( `micros ( ) - start` ), which stays right across the wrap.
 
-### `ScheduledFn`
-One node in the scheduler's task list.
+### `uint32_t millis ( void )`
 
-```cpp
-typedef struct ScheduledFn {
-    task_fn_t task_function;     // function to execute
-    uint32_t interval_ms;        // execution interval (ms)
-    uint32_t last_run_ms;        // last execution time
-    bool repeat;                 // whether the task repeats
-    struct ScheduledFn *next;    // next task in the list
-} ScheduledFn;
-```
-
-### `Scheduler_Task`
-The scheduler handle you pass to the scheduler functions.
-
-```cpp
-typedef struct {
-    uint32_t _cookie;     // lazy-init guard
-    ScheduledFn *head;    // head of the task list
-} Scheduler_Task;
-```
-
-## Timing Functions
-
-### `uint32_t micros(void)`
-Returns the elapsed time since boot in microseconds.
+Time since power-up in milliseconds. It wraps after about 49.7 days.
 
 ```cpp
 void plutoLoop ( void ) {
-    uint32_t start = micros();
-    // ... work ...
-    uint32_t elapsed = micros() - start;
-    Monitor_Print ( "us: ", ( int ) elapsed );
+  uint32_t start = micros ( );
+  int16_t z      = Estimate_Get ( Position, Z );
+  uint32_t took  = micros ( ) - start;                  // right even across the wrap
+
+  Monitor_Print ( "z:", ( int ) z );
+  Monitor_Println ( " us:", ( int ) took );
 }
 ```
 
-### `uint32_t millis(void)`
-Returns the elapsed time since boot in milliseconds.
+## `Interval`
+
+A timer you poll: `set ( )` returns `true` once its time is up. C++ only.
+
+**Declare it at file level** ( or `static` in a function ): it then starts zeroed. A local `Interval` holds garbage.
+
+### `bool Interval.set ( uint32_t time, bool repeat )`
+
+On the first call, starts a period of `time` ms ( clamped to 1 to 5000 ). Returns `true` when the period is up:
+
+- with `repeat` `true`, it then starts the next period from that moment and returns `false` until it is up;
+- with `repeat` `false`, it keeps returning `true` on every call, until `reset ( )`.
+
+**The first call fixes the period.** Later calls do not change it, whatever `time` they pass, until `reset ( )`.
+
+**It is only as fast as you call it.** In `plutoLoop ( )`, every 100 ms by default, a period is rounded up to whole
+ticks: 50 ms is true every tick ( 100 ms ), and 150 ms every second tick ( 200 ms ).
 
 ```cpp
-void plutoLoop ( void ) {
-    Monitor_Print ( "ms: ", ( int ) millis() );
-}
-```
-
-## Interval Class
-
-A lightweight non-blocking timer (C++ only). Declare it globally, then poll it in
-`plutoLoop()`.
-
-### `bool set(uint32_t time, bool repeat)`
-Configures the interval (`time` in ms, clamped to 1 - 5000) and returns `true`
-when it has elapsed. Calling it each loop makes a self-configuring throttle.
-
-```cpp
-Interval sensorTick;
-
-void plutoLoop ( void ) {
-    if ( sensorTick.set ( 50, true ) ) {   // true once every 50 ms
-        Monitor_Println ( "tick" );
-    }
-}
-```
-
-### `void reset(void)`
-Resets the interval's timing state.
-
-```cpp
-Interval tick;
-
-void onLoopStart ( void ) {
-    tick.reset();   // start timing fresh on entry
-}
-```
-
-### `bool check(void)`
-Returns `true` if the interval has elapsed (without reconfiguring it).
-
-```cpp
-Interval tick;
+Interval every1s;
 
 void plutoLoop ( void ) {
-    if ( tick.check() ) {
-        Monitor_Println ( "elapsed" );
-    }
+  if ( every1s.set ( 1000, true ) ) {
+    Monitor_Println ( "Batt mV:", ( int ) Bms_Get ( Voltage ) );
+  }
 }
 ```
 
-## Scheduler Functions
+### `void Interval.reset ( void )`
 
-Register periodic callbacks once, then drive the scheduler every loop.
+Forgets the period: the next `set ( )` starts a new one, with its `time`.
 
-> `Scheduler_Add` allocates memory, so register tasks once (in `onLoopStart`),
-> never inside `plutoLoop()`.
+### `bool Interval.check ( )`
 
-### `bool Scheduler_Add(Scheduler_Task *t, task_fn_t _task_function, uint32_t interval_ms, bool repeat)`
-Adds a task that runs every `interval_ms`. Returns `true` on success.
+Like `set ( )` without starting or changing anything: `true` when the period started by `set ( )` is up, starting the
+next one when it repeats. **On an `Interval` that `set ( )` never started, or after `reset ( )`, it is always `true`.**
 
+## Scheduler
+
+The scheduler calls functions of your own at a set rate, each time you call `Execute_Scheduled ( )`.
+
+### `task_fn_t`, `ScheduledFn`, `Scheduler_Task`
+
+<!-- wiki-check: skip -->
 ```cpp
-Scheduler_Task scheduler;
-void sensorTask ( void ) { /* ... */ }
+typedef void ( *task_fn_t ) ( void );    // a task: no arguments, returns nothing
 
-void onLoopStart ( void ) {
-    Scheduler_Add ( &scheduler, sensorTask, 100, true );   // every 100 ms
-}
+typedef struct { uint32_t _cookie; ScheduledFn *head; } Scheduler_Task;    // the list of tasks
 ```
 
-### `void Execute_Scheduled(Scheduler_Task *t)`
-Runs any due tasks. Call it every loop.
+Declare a `Scheduler_Task` at file level and pass its address to the functions below. `ScheduledFn` is one entry of
+its list; do not use its fields.
+
+### `bool Scheduler_Add ( Scheduler_Task *t, task_fn_t _task_function, uint32_t interval_ms, bool repeat )`
+
+Adds `_task_function`, to run every `interval_ms` ms ( or once, with `repeat` `false` ). The first run is one interval
+after the add, counted from the add itself: a task added in `plutoInit ( )` whose interval has passed since power-up
+runs on the first `Execute_Scheduled ( )`. Returns `false` only if `t` or the function is `NULL`.
+
+- **Use an `interval_ms` no shorter than your `plutoLoop ( )` period** ( 100 ms by default ). After a long pause
+  ( Developer Mode off ), `Execute_Scheduled ( )` steps over every missed interval one by one: a 1 ms task after
+  10 minutes is about 600 000 steps, tens of ms inside one flight loop. 0 is not allowed at all ( see below ).
+- **Add each task once, in `plutoInit ( )`.** Every add takes about 24 bytes of RAM that is never checked against the
+  stack, so a stream of adds silently overwrites memory. Every add also adds an entry, even for a function already in
+  the list, so a task added twice runs twice. `onLoopStart ( )` runs again after every RC link stall, so an add there
+  repeats.
+
+> **Not available in FW 3.15 with `interval_ms` 0:** the first `Execute_Scheduled ( )` then never returns, and the
+> flight loop stops. Use 1 or more.
+
+### `void Execute_Scheduled ( Scheduler_Task *t )`
+
+Runs every task whose interval is up, once each, and removes the one-shot tasks it ran. Call it in `plutoLoop ( )`;
+tasks run only while it is called.
+
+- A task runs at most once per call. If calls are slower than its interval, the missed runs are skipped, and it stays
+  on its own rate: a 150 ms task called every 100 ms runs on 2 calls out of 3.
+- Tasks run in the reverse of the order they were added.
+- **A task must not call `Scheduler_Add ( )`, `Scheduler_Cancel ( )` or `Scheduler_Clear ( )`**: a cancel or clear
+  makes the scheduler use memory it has just freed, and a task added by a one-shot task can be lost. Use `repeat`
+  `false` for a task that runs once, and add every task in `plutoInit ( )`.
+
+### `bool Scheduler_Cancel ( Scheduler_Task *t, task_fn_t _task_function )`
+
+Removes `_task_function` ( the one added last, if it was added more than once ). Returns `false` if it was not in the
+list.
+
+### `void Scheduler_Clear ( Scheduler_Task *t )`
+
+Removes every task.
 
 ```cpp
+Scheduler_Task tasks;
+
+void printAlt ( void ) {
+  Monitor_Println ( "alt:", ( int ) Estimate_Get ( Position, Z ) );
+}
+
+void plutoInit ( void ) {
+  Scheduler_Add ( &tasks, printAlt, 500, true );    // every 500 ms, once added
+}
+
 void plutoLoop ( void ) {
-    Execute_Scheduled ( &scheduler );
+  Execute_Scheduled ( &tasks );
 }
 ```
 
-### `bool Scheduler_Cancel(Scheduler_Task *t, task_fn_t _task_function)`
-Removes a specific task. Returns `true` if it was found and cancelled.
+## Behaviour and limits
 
-```cpp
-void onLoopFinish ( void ) {
-    Scheduler_Cancel ( &scheduler, sensorTask );
-}
-```
+- `Interval` and the scheduler are checked only when your code calls them, so their timing is never finer than your
+  `plutoLoop ( )` period ( `setUserLoopFrequency ( )` on [FC-Config.h](FC-Config) ).
+- A task runs inside `plutoLoop ( )`: keep it short, with no waiting loops.
 
-### `void Scheduler_Clear(Scheduler_Task *t)`
-Removes all scheduled tasks (frees the list).
+## Known limitations
 
-```cpp
-void onLoopFinish ( void ) {
-    Scheduler_Clear ( &scheduler );
-}
-```
+- In FW 3.15, `Scheduler_Add ( )` with `interval_ms` 0 stops the flight loop at the next `Execute_Scheduled ( )`.
+- In FW 3.15, `Scheduler_Cancel ( )` or `Scheduler_Clear ( )` called from inside a task is undefined, and a
+  `Scheduler_Add ( )` from inside a one-shot task can be lost.
+- In FW 3.15, `Scheduler_Add ( )` never reports that memory ran out.
 
-## Usage Examples
+## Usage Example
 
-### Interval throttling
+Each example is a complete `PlutoPilot.cpp`. To use two of them together, merge the bodies of the hooks that have
+the same name.
+
+### Two rates from one loop
+
+The altitude every tick, the battery once a second.
 
 ```cpp
 #include "PlutoPilot.h"
 
-Interval sensorTick;
-Interval statusTick;
+Interval battTick;
+
+void plutoRxConfig ( void ) {
+  Receiver_Mode ( Rx_ESP );
+}
+
+void plutoInit ( void ) {
+}
+
+void onLoopStart ( void ) {
+  battTick.reset ( );    // the first battery line one second after Developer Mode goes on
+}
 
 void plutoLoop ( void ) {
-    if ( sensorTick.set ( 50, true ) ) {          // every 50 ms
-        int32_t accelX = Sensor_Get ( Accelerometer, X );
-        Monitor_Print ( "AccelX: ", accelX );
-    }
+  Monitor_Println ( "alt:", ( int ) Estimate_Get ( Position, Z ) );
 
-    if ( statusTick.set ( 1000, true ) ) {        // every second
-        Monitor_Println ( "Status OK" );
-    }
+  if ( battTick.set ( 1000, true ) ) {
+    Monitor_Println ( "mV:", ( int ) Bms_Get ( Voltage ) );
+  }
+}
+
+void onLoopFinish ( void ) {
 }
 ```
 
-### Periodic tasks with the scheduler
+### A scheduled task and a one-shot message
 
 ```cpp
 #include "PlutoPilot.h"
 
-Scheduler_Task scheduler;
+Scheduler_Task tasks;
 
-// Task callbacks: no arguments, return void.
-void sensorTask ( void ) {
-    int32_t accelX = Sensor_Get ( Accelerometer, X );
-    Monitor_Print ( "AccelX: ", accelX );
+void printAlt ( void ) {
+  Monitor_Println ( "alt:", ( int ) Estimate_Get ( Position, Z ) );
 }
 
-// Register tasks once when Developer Mode starts.
+void printReady ( void ) {
+  Monitor_Println ( "ready" );
+}
+
+void plutoRxConfig ( void ) {
+  Receiver_Mode ( Rx_ESP );
+}
+
+void plutoInit ( void ) {
+  Scheduler_Add ( &tasks, printAlt, 300, true );       // every 300 ms
+  Scheduler_Add ( &tasks, printReady, 2000, false );   // once, 2 s after power-up or at the first tick after
+}
+
 void onLoopStart ( void ) {
-    Scheduler_Add ( &scheduler, sensorTask, 100, true );   // every 100 ms
 }
 
-// Drive the scheduler every loop.
 void plutoLoop ( void ) {
-    Execute_Scheduled ( &scheduler );
+  Execute_Scheduled ( &tasks );
 }
 
-// Clean up on exit.
 void onLoopFinish ( void ) {
-    Scheduler_Clear ( &scheduler );
 }
 ```
+
+---
+
+*Verified against API 1.8.10 / FW 3.15.12.*

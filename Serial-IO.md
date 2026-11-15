@@ -1,276 +1,283 @@
 # Serial-IO.h
 
-Serial communication interfaces for UART, I2C, and SPI. Initialize a bus once in
-`plutoInit()`, then read and write on it during `plutoLoop()`.
+Talk to external devices over **UART2**, the **I2C** sensor bus, and **SPI2**.
+
+Included by `PlutoPilot.h`.
+
+> **The I2C bus is the flight sensors' bus.** Never write to the onboard devices' addresses ( see
+> [Onboard I2C addresses](#onboard-i2c-addresses) ): a write to the IMU at 0x68 can reconfigure the gyro and
+> accelerometer the drone is flying on.
 
 ## Enumerations
 
-### `UART_Baud_Rate_e`
+<!-- wiki-check: skip -->
 ```cpp
 typedef enum {
-    BAUD_RATE_4800, BAUD_RATE_9600, BAUD_RATE_14400,
-    BAUD_RATE_19200, BAUD_RATE_38400, BAUD_RATE_57600,
-    BAUD_RATE_115200, BAUD_RATE_128000, BAUD_RATE_256000,
-    BAUD_RATE_420000   // CRSF / ELRS
+  BAUD_RATE_4800, BAUD_RATE_9600, BAUD_RATE_14400, BAUD_RATE_19200, BAUD_RATE_38400,
+  BAUD_RATE_57600, BAUD_RATE_115200, BAUD_RATE_128000, BAUD_RATE_256000, BAUD_RATE_420000
 } UART_Baud_Rate_e;
+
+typedef enum { UART2 } UART_Port_e;                          // the only user UART
+
+typedef enum SPImode_s { MODE0 = 0, MODE1, MODE2, MODE3 } SPImode_t;    // SPI modes 0 to 3 ( CPOL / CPHA )
+typedef enum SPIfirst_bit_s { LSBFIRST = 0, MSBFIRST } SPIfirst_bit_t;
 ```
 
-### `UART_Port_e`
-```cpp
-typedef enum {
-    UART2    // UART2 port
-} UART_Port_e;
-```
+## UART
 
-### `SPImode_t`
-```cpp
-typedef enum SPImode_s {
-    MODE0 = 0,    // CPOL=0, CPHA=0
-    MODE1,        // CPOL=0, CPHA=1
-    MODE2,        // CPOL=1, CPHA=0
-    MODE3         // CPOL=1, CPHA=1
-} SPImode_t;
-```
+UART2 on **`GPIO_18` ( TX, PA2 )** and **`GPIO_17` ( RX, PA3 )**, 8 data bits, no parity, 1 stop bit. It is separate
+from the app link, so it does not use the app's print budget.
 
-### `SPIfirst_bit_t`
-```cpp
-typedef enum SPIfirst_bit_s {
-    LSBFIRST = 0,    // LSB first
-    MSBFIRST         // MSB first
-} SPIfirst_bit_t;
-```
+### `void Uart_Init ( UART_Port_e PORT, UART_Baud_Rate_e BAUD )`
 
-## UART Functions
+Opens UART2 at the given baud rate. **Call it once, in `plutoInit ( )`.**
 
-### `void Uart_Init(UART_Port_e PORT, UART_Baud_Rate_e BAUD)`
-Initializes a UART port at the given baud rate. Do it once at startup.
+**When the port is already taken, it is not opened:** with `Receiver_Mode ( Rx_ELRS )` ( UART2 is then the app
+port, see [RxConfig.h](RxConfig) ), with UWB localisation ( see [Localisation.h](Localisation) ), or on a **second**
+`Uart_Init` call. **Every other `Uart_*` call then uses an invalid port: the behaviour is undefined and the firmware
+can crash** ( see Known limitations ). Never call it from `onLoopStart ( )`, which runs again after every Wi-Fi stall.
 
 ```cpp
 void plutoInit ( void ) {
-    Uart_Init ( UART2, BAUD_RATE_115200 );
+  Uart_Init ( UART2, BAUD_RATE_115200 );
 }
 ```
 
-### Reading: `Uart_Read8` / `Uart_Read16` / `Uart_Read32`
-Read 8, 16, or 32 bits from the port. Check for data first with
-`Uart_rxBytesWaiting()`.
+### `bool Uart_rxBytesWaiting ( UART_Port_e PORT )`
 
-```cpp
-// uint8_t  Uart_Read8  ( UART_Port_e PORT );
-// uint16_t Uart_Read16 ( UART_Port_e PORT );
-// uint32_t Uart_Read32 ( UART_Port_e PORT );
+`true` if at least one received byte is waiting. It does not say how many.
 
-void plutoLoop ( void ) {
-    if ( Uart_rxBytesWaiting ( UART2 ) ) {
-        uint8_t byte = Uart_Read8 ( UART2 );
-        Monitor_Print ( "RX: ", byte );
-    }
-}
-```
+### `uint8_t Uart_Read8 ( UART_Port_e PORT )`
 
-### Writing: `Uart_Write` (byte / string / buffer)
-Three overloads write a single byte, a null-terminated string, or a byte array.
-
-```cpp
-// void Uart_Write ( UART_Port_e PORT, uint8_t data );
-// void Uart_Write ( UART_Port_e PORT, const char *str );
-// void Uart_Write ( UART_Port_e PORT, uint8_t *data, uint16_t length );
-
-void plutoLoop ( void ) {
-    Uart_Write ( UART2, "Hello\n" );          // string
-    Uart_Write ( UART2, ( uint8_t ) 0x41 );   // single byte
-
-    uint8_t packet[3] = { 0x01, 0x02, 0x03 };
-    Uart_Write ( UART2, packet, 3 );          // buffer
-}
-```
-
-### `bool Uart_rxBytesWaiting(UART_Port_e PORT)`
-Returns `true` if received bytes are waiting to be read.
+Reads one received byte. **Call it only after `Uart_rxBytesWaiting ( )` returned `true`:** reading an empty buffer
+returns an old byte and corrupts the count of waiting bytes.
 
 ```cpp
 void plutoLoop ( void ) {
-    if ( Uart_rxBytesWaiting ( UART2 ) ) {
-        uint8_t b = Uart_Read8 ( UART2 );
-        Monitor_Print ( "Got: ", b );
-    }
+  uint8_t count = 0;
+  while ( Uart_rxBytesWaiting ( UART2 ) && count < 32 ) {    // at most 32 bytes per call
+    uint8_t c = Uart_Read8 ( UART2 );
+    Uart_Write ( UART2, c );                                  // echo it back
+    count++;
+  }
 }
 ```
 
-### `bool Uart_txBytesFree(UART_Port_e PORT)`
-Returns `true` if the transmit buffer has space.
+### `uint16_t Uart_Read16 ( UART_Port_e PORT )` and `uint32_t Uart_Read32 ( UART_Port_e PORT )`
+
+Read 2 or 4 bytes and join them, the first byte lowest ( little-endian ). **They do not check that the bytes have
+arrived**, and `Uart_rxBytesWaiting ( )` only tells you that one has. Prefer `Uart_Read8 ( )` byte by byte, and join
+the bytes yourself once your message is complete.
+
+### `void Uart_Write ( UART_Port_e PORT, uint8_t data )`, `( PORT, const char *str )`, `( PORT, uint8_t *data, uint16_t length )`
+
+Queue one byte, a null-terminated string, or `length` bytes for sending. The send buffer holds 256 bytes and **a write
+does not check for room**: writing more than is free overwrites bytes not yet sent. Keep what one `plutoLoop ( )`
+call writes well under 256 bytes.
 
 ```cpp
 void plutoLoop ( void ) {
-    if ( Uart_txBytesFree ( UART2 ) ) {
-        Uart_Write ( UART2, "data\n" );
-    }
+  uint8_t frame [ 3 ] = { 0xAA, 0x01, 0x55 };    // example: a 3-byte binary frame
+  Uart_Write ( UART2, frame, 3 );
+  Uart_Write ( UART2, "ok\r\n" );                 // a string
 }
 ```
 
-## I2C Functions
+### `bool Uart_txBytesFree ( UART_Port_e PORT )`
 
-### `bool I2C_Read(uint8_t device_add, uint8_t reg, uint8_t &value)`
-Reads one byte from `reg` into `value`. Returns `true` on success.
+`true` if the send buffer has room for at least one byte. It does not say how much.
+
+## I2C
+
+The user I2C calls use **I2C1 ( SCL PB8, SDA PB9 )**, the bus the IMU, barometer, compass, OLED, battery sensor and
+lasers are on. Addresses are 7-bit.
+
+- **Each call blocks the flight loop** until the transfer ends or times out ( the bus is polled ). Keep transfers short
+  and few per loop.
+- **A timeout resets the bus**, which the flight sensors share. A device that holds the bus, or one powered at 5 V,
+  can stall every sensor.
+
+### Onboard I2C addresses
+
+Never write to these; read them only if you know the device.
+
+| Address | Device |
+|---|---|
+| 0x0C | compass ( AK09916, inside the IMU ) |
+| 0x29 | VL53L0X / VL53L1X lasers, at power-up |
+| 0x2A to 0x2E | side lasers after start-up ( 0x2A + n, see [XRanging.h](XRanging) ) |
+| 0x30 | the down-laser after start-up |
+| 0x3C | OLED display |
+| 0x40 | INA219 battery current sensor |
+| 0x63 | ICP-10111 barometer |
+| 0x68 | IMU ( ICM-20948 gyro and accelerometer ) |
+
+The laser addresses are in use only when lasers are fitted and enabled.
+
+### `bool I2C_Read ( uint8_t device_add, uint8_t reg, uint8_t &value )`
+
+Reads one byte from register `reg` of the device at `device_add` into `value`. Returns `true` on success.
+
+### `int16_t I2C_Read ( uint8_t device_add, uint8_t reg, uint32_t length, uint8_t *buffer )`
+
+Reads `length` bytes, from register `reg` on, into `buffer`. Returns the number of bytes read ( `length` ) on
+success and 0 on failure; never negative. `length` must be 1 to 255: it is sent as one byte, so 256 reads nothing.
+
+### `bool I2C_Write ( uint8_t device_add, uint8_t reg, uint8_t data )`
+
+Writes one byte to register `reg`. Returns `true` on success.
+
+### `bool I2C_Write ( uint8_t device_add, uint8_t reg, uint32_t length, uint8_t *data )`
+
+Writes `length` bytes, 1 to 255, from register `reg` on. Returns `true` on success.
+
+The examples use a TMP102 temperature sensor wired to the I2C pads at its default address, 0x48. Replace the address
+and registers with your device's.
 
 ```cpp
+#define TMP102_ADDR 0x48    // your external device, not an onboard one
+
 void plutoLoop ( void ) {
-    uint8_t whoAmI;
-    if ( I2C_Read ( 0x68, 0x75, whoAmI ) ) {   // device 0x68, reg 0x75
-        Monitor_Print ( "WHO_AM_I: ", whoAmI );
-    }
+  uint8_t buf [ 2 ];
+  if ( I2C_Read ( TMP102_ADDR, 0x00, 2, buf ) == 2 ) {    // register 0: temperature, 2 bytes
+    int16_t raw = ( int16_t ) ( ( buf [ 0 ] << 4 ) | ( buf [ 1 ] >> 4 ) );    // 1/16 deg C steps
+    Monitor_Println ( "Temp x16:", raw );
+  }
 }
 ```
 
-### `int16_t I2C_Read(uint8_t device_add, uint8_t reg, uint32_t length, uint8_t *buffer)`
-Reads `length` bytes starting at `reg` into `buffer`. Returns the byte count read,
-or a negative error code.
+## SPI
 
-```cpp
-void plutoLoop ( void ) {
-    uint8_t buf[6];
-    I2C_Read ( 0x68, 0x3B, 6, buf );   // read 6 bytes (e.g. accel X/Y/Z)
-}
-```
+SPI2 on **`GPIO_7` ( SCK, PB13 )**, **`GPIO_6` ( MISO, PB14 )** and **`GPIO_5` ( MOSI, PB15 )**, with the chip select on
+**`GPIO_13` ( PB5 )**, which `SPI_Enable ( )` and `SPI_Disable ( )` drive. The firmware starts SPI2 at power-up; it
+shares the bus with the on-board flash chip, whose chip select is `GPIO_8`.
 
-### `bool I2C_Write(uint8_t device_add, uint8_t reg, uint8_t data)`
-Writes one byte to `reg`. Returns `true` on success. Device configuration is
-usually one-time, so do it in `onLoopStart()`.
+- **`SPI_Init ( mode, ... )` does not set the chip-select pin up.** Make it an output first:
+  `Peripheral_Init ( GPIO_13, OUTPUT )`.
+- **SPI2 is switched off whenever XRanging or X1Ranging is used.** After start-up every SPI call then does nothing and
+  `SPI_Read ( )` returns 0. SPI calls made inside `plutoInit ( )` still work.
+- **Each read or write blocks the flight loop for at least 350 us** ( fixed delays around the transfer ).
+- **The register address convention is fixed:** reads send it with bit 7 cleared, writes with bit 7 set. A device that
+  expects bit 7 set for a read cannot be used with these calls.
 
-```cpp
-void onLoopStart ( void ) {
-    I2C_Write ( 0x68, 0x6B, 0x00 );   // wake device (clear sleep bit)
-}
-```
+### `void SPI_Init ( )`
 
-### `bool I2C_Write(uint8_t device_add, uint8_t reg, uint32_t length, uint8_t *data)`
-Writes `length` bytes starting at `reg`. Returns `true` on success.
+> **Not available in FW 3.15:** a call does not link ( `undefined reference to SPI_Init()` ). Use the three-argument
+> form below; SPI2 is already started at power-up.
 
-```cpp
-void onLoopStart ( void ) {
-    uint8_t cfg[2] = { 0x01, 0x02 };
-    I2C_Write ( 0x68, 0x1B, 2, cfg );
-}
-```
+### `void SPI_Init ( SPImode_t mode, uint16_t speed, SPIfirst_bit_t bit )`
 
-## SPI Functions
+Sets the SPI mode, clock and bit order, enables SPI2 and sets the chip select high. **`speed` is a code in kHz**, one of
+the values below; **any other value runs at the fastest rate, 18 MHz.**
 
-SPI runs on the SPI2 peripheral.
-
-### `void SPI_Init()` / `void SPI_Init(SPImode_t mode, uint16_t speed, SPIfirst_bit_t bit)`
-Initializes SPI2 with default settings, or with a custom mode, speed (Hz), and
-bit order. Do it once at startup.
+| `speed` | 140 | 281 | 562 | 1125 | 2250 | 4500 | 9000 | 18000 |
+|---|---|---|---|---|---|---|---|---|
+| Clock | 140.6 kHz | 281.3 kHz | 562.5 kHz | 1.125 MHz | 2.25 MHz | 4.5 MHz | 9 MHz | 18 MHz |
 
 ```cpp
 void plutoInit ( void ) {
-    SPI_Init ( MODE0, 1000000, MSBFIRST );   // or SPI_Init() for defaults
+  Peripheral_Init ( GPIO_13, OUTPUT );    // the chip-select pin
+  SPI_Init ( MODE0, 1125, MSBFIRST );     // mode 0, 1.125 MHz, MSB first
 }
 ```
 
-### `void SPI_Enable(void)` / `void SPI_Disable(void)`
-Enable or disable the SPI interface.
+### `void SPI_Enable ( void )` and `void SPI_Disable ( void )`
+
+Drive the chip select low ( device selected ) or high. `SPI_Read ( )` and `SPI_Write ( )` already do this themselves;
+use these only for transfers of your own.
+
+### `uint8_t SPI_Read ( uint8_t register_address )`
+
+Selects the device, sends `register_address` with bit 7 cleared, reads one byte, deselects. Returns the byte, or 0 when
+SPI2 is off.
+
+### `void SPI_Read ( uint8_t register_address, int16_t length, uint8_t *buffer )`
+
+As above, reading `length` bytes into `buffer`.
+
+### `void SPI_Write ( uint8_t register_address, uint8_t data )`
+
+Selects the device, sends `register_address` with bit 7 set, then `data`, and deselects.
 
 ```cpp
 void onLoopStart ( void ) {
-    SPI_Enable();
+  Monitor_Println ( "Device ID:", SPI_Read ( 0x0F ) );    // example: an ID register at 0x0F
+}
+```
+
+## Known limitations
+
+- In FW 3.15, `SPI_Init ( )` with no arguments does not link ( see above ).
+- In FW 3.15, the `Uart_*` calls are undefined, and can crash the firmware, if `Uart_Init ( )` did not open the port
+  ( see above ).
+- In FW 3.15, the multi-byte `I2C_Read ( )` returns 0 on failure, never the negative error code its header comment
+  mentions, and reads nothing for a `length` of 256 or more.
+
+## Usage Example
+
+Each example is a complete `PlutoPilot.cpp`. To use two of them together, merge the bodies of the hooks that have
+the same name.
+
+### Send the altitude on UART2 and echo what comes back
+
+```cpp
+#include "PlutoPilot.h"
+
+void plutoRxConfig ( void ) {
+  Receiver_Mode ( Rx_ESP );    // not Rx_ELRS: ELRS takes UART2
+}
+
+void plutoInit ( void ) {
+  Uart_Init ( UART2, BAUD_RATE_115200 );    // once, here
+}
+
+void onLoopStart ( void ) {
+}
+
+void plutoLoop ( void ) {
+  uint8_t count = 0;
+  while ( Uart_rxBytesWaiting ( UART2 ) && count < 32 ) {
+    Uart_Write ( UART2, Uart_Read8 ( UART2 ) );
+    count++;
+  }
+  Uart_Write ( UART2, "tick\r\n" );
 }
 
 void onLoopFinish ( void ) {
-    SPI_Disable();
 }
 ```
 
-### `uint8_t SPI_Read(uint8_t register_address)`
-Reads a single byte from a register.
-
-```cpp
-void plutoLoop ( void ) {
-    uint8_t id = SPI_Read ( 0x0F );   // e.g. WHO_AM_I
-    Monitor_Print ( "SPI ID: ", id );
-}
-```
-
-### `void SPI_Read(uint8_t register_address, int16_t length, uint8_t *buffer)`
-Reads `length` bytes into `buffer` (the register's MSB is cleared internally).
-
-```cpp
-void plutoLoop ( void ) {
-    uint8_t buf[6];
-    SPI_Read ( 0x28, 6, buf );
-}
-```
-
-### `void SPI_Write(uint8_t register_address, uint8_t data)`
-Writes a single byte to a register (the write bit is set internally).
-
-```cpp
-void onLoopStart ( void ) {
-    SPI_Write ( 0x20, 0x8F );   // configure a control register once
-}
-```
-
-## Usage Examples
-
-### UART
+### Read an external I2C temperature sensor
 
 ```cpp
 #include "PlutoPilot.h"
+
+#define TMP102_ADDR 0x48    // a TMP102 on the I2C pads; not an onboard address
+
+void plutoRxConfig ( void ) {
+  Receiver_Mode ( Rx_ESP );
+}
 
 void plutoInit ( void ) {
-    Uart_Init ( UART2, BAUD_RATE_115200 );
-}
-
-void plutoLoop ( void ) {
-    Uart_Write ( UART2, "Hello\n" );
-
-    if ( Uart_rxBytesWaiting ( UART2 ) ) {
-        uint8_t data = Uart_Read8 ( UART2 );
-        Monitor_Print ( "RX: ", data );
-    }
-}
-```
-
-### I2C
-
-```cpp
-#include "PlutoPilot.h"
-
-const uint8_t SENSOR = 0x68;
-
-// One-time device configuration.
-void onLoopStart ( void ) {
-    I2C_Write ( SENSOR, 0x6B, 0x00 );   // wake the device
-}
-
-// Poll the device.
-void plutoLoop ( void ) {
-    uint8_t id;
-    if ( I2C_Read ( SENSOR, 0x75, id ) ) {
-        Monitor_Print ( "Sensor ID: ", id );
-    }
-}
-```
-
-### SPI
-
-```cpp
-#include "PlutoPilot.h"
-
-void plutoInit ( void ) {
-    SPI_Init ( MODE0, 1000000, MSBFIRST );
 }
 
 void onLoopStart ( void ) {
-    SPI_Enable();
-    SPI_Write ( 0x20, 0x8F );          // configure once
 }
 
 void plutoLoop ( void ) {
-    uint8_t id = SPI_Read ( 0x0F );
-    Monitor_Print ( "Device ID: ", id );
+  uint8_t buf [ 2 ];
+  if ( I2C_Read ( TMP102_ADDR, 0x00, 2, buf ) == 2 ) {
+    int16_t raw = ( int16_t ) ( ( buf [ 0 ] << 4 ) | ( buf [ 1 ] >> 4 ) );    // 1/16 deg C steps
+    Monitor_Println ( "Temp x16:", raw );
+  } else {
+    Monitor_Println ( "TMP102 not answering" );
+  }
 }
 
 void onLoopFinish ( void ) {
-    SPI_Disable();
 }
 ```
+
+---
+
+*Verified against API 1.8.10 / FW 3.15.12.*

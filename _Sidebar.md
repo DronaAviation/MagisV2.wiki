@@ -3,10 +3,10 @@
 **[Home](Home)**  
 **[Introduction](Introduction)**
 
+API 1.8.10 / FW 3.15.12
+
 ### Core System
 * [PlutoPilot.h](PlutoPilot)
-* [API-Utils.h](API-Utils)
-* [Specifiers.h](Specifiers)
 
 ### Flight Control
 * [FC-Control.h](FC-Control)
@@ -16,6 +16,7 @@
 ### Sensors & Data
 * [BMS.h](BMS)
 * [XRanging.h](XRanging)
+* [X1Ranging.h](X1Ranging)
 * [Localisation.h](Localisation)
 
 ### Communication

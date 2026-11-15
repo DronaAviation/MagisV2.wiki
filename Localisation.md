@@ -1,57 +1,96 @@
 # Localisation.h
 
-Localization system for position tracking using various positioning technologies.
+> **Experimental:** position tracking does not work in FW 3.15. `Localisation.get ( )` returns 0 on every axis, and
+> the drone never flies to a position from it. `Localisation.init ( UWB )` still takes over UART2 and `GPIO_11` ( see
+> below ).
+
+An interface for an external positioning system: UWB, WhyCon or Vicon.
+
+**Not included by `PlutoPilot.h`:** add `#include "API/Localisation.h"` to your `PlutoPilot.cpp`.
 
 ## Enumerations
 
 ### `localisation_type`
+
+<!-- wiki-check: skip -->
 ```cpp
 typedef enum {
-    UWB,        // Ultra-Wideband positioning
-    WHYCON,     // WhyCon visual positioning
-    VICON       // Vicon motion capture system
+  UWB,       // Ultra-Wideband tags
+  WHYCON,    // WhyCon camera markers
+  VICON      // Vicon motion capture
 } localisation_type;
 ```
 
-## Localisation Class
+## Functions
 
-Global instance: `Localisation`
+The object is `Localisation`, already declared by the header.
 
-### `void Localisation.init(localisation_type localisation)`
-Initializes localization system with specified type.
+### `void Localisation.init ( localisation_type localisation )`
 
-**Parameters:**
-- `localisation` - Type of localization system (UWB, WHYCON, VICON)
+Selects the positioning system. Call it in `plutoInit ( )`.
 
-### `int16_t Localisation.get(axis_e AXIS)`
-Gets position data from localization system.
+With `UWB`, right after `plutoInit ( )` the firmware also:
 
-**Parameters:**
-- `AXIS` - Axis to get position for (X, Y, Z)
+- opens **UART2** at 115200 baud ( `GPIO_17` / `GPIO_18` ): do not use UART2 from your own code;
+- sets **`GPIO_11`** ( PA14, also the SWD debug clock ) as an input with pull-down: SWD debugging stops working, and
+  the pin cannot be used for anything else.
 
-**Returns:** Position coordinate for specified axis
+`WHYCON` and `VICON` take no pins.
+
+### `int16_t Localisation.get ( axis_e AXIS )`
+
+The position on axis `X`, `Y` or `Z`. **Always 0 in FW 3.15.** Pass only `X`, `Y` or `Z`: any other value is
+undefined.
+
+```cpp
+#include "API/Localisation.h"
+
+void plutoInit ( void ) {
+  Localisation.init ( WHYCON );    // no pins taken
+}
+
+void plutoLoop ( void ) {
+  Monitor_Println ( "pos X:", ( int ) Localisation.get ( X ) );    // 0 in FW 3.15
+}
+```
+
+## Known limitations
+
+- In FW 3.15, the positions are never read: `get ( )` returns 0 on every axis whatever the system, and there is no
+  call that makes the drone hold or fly to a position.
+- In FW 3.15, `init ( UWB )` still reserves UART2 and `GPIO_11` ( see above ).
 
 ## Usage Example
 
+### Read the positions
+
+A complete `PlutoPilot.cpp`: it only prints the three axes, and does not move the drone.
+
 ```cpp
-// Initialize UWB localization
-Localisation.init(UWB);
+#include "PlutoPilot.h"
+#include "API/Localisation.h"
 
-// Get current position
-int16_t posX = Localisation.get(X);
-int16_t posY = Localisation.get(Y);
-int16_t posZ = Localisation.get(Z);
+void plutoRxConfig ( void ) {
+  Receiver_Mode ( Rx_ESP );
+}
 
-Monitor_Print("Position X: ", posX);
-Monitor_Print("Position Y: ", posY);
-Monitor_Print("Position Z: ", posZ);
+void plutoInit ( void ) {
+  Localisation.init ( WHYCON );
+}
 
-// Position-based navigation
-int16_t targetX = 500;  // 50cm
-int16_t errorX = targetX - posX;
+void onLoopStart ( void ) {
+}
 
-if (abs(errorX) > 50) {
-    // Adjust position
-    setDesiredAngle(AG_ROLL, errorX / 10);
+void plutoLoop ( void ) {
+  Monitor_Print ( "X:", ( int ) Localisation.get ( X ) );
+  Monitor_Print ( " Y:", ( int ) Localisation.get ( Y ) );
+  Monitor_Println ( " Z:", ( int ) Localisation.get ( Z ) );
+}
+
+void onLoopFinish ( void ) {
 }
 ```
+
+---
+
+*Verified against API 1.8.10 / FW 3.15.12.*
